@@ -2,6 +2,13 @@
   <div>
     <nav class="navbar navbar-expand-lg navbar-dark bg-primary fixed-top">
       <div class="container-fluid">
+        <button 
+          class="navbar-toggler d-md-none" 
+          type="button"
+          @click="appStore.toggleSidebar"
+        >
+          <span class="navbar-toggler-icon"></span>
+        </button>
         <a class="navbar-brand" href="#">
           <i class="bi bi-building me-2"></i>物业管理平台
         </a>
@@ -10,6 +17,10 @@
             <li class="nav-item dropdown">
               <a class="nav-link dropdown-toggle" href="#" id="userDropdown" role="button" data-bs-toggle="dropdown">
                 <i class="bi bi-person-circle me-1"></i>{{ authStore.user?.real_name }}
+                <span 
+                  v-if="authStore.roleName" 
+                  class="badge bg-light text-primary ms-2"
+                >{{ authStore.roleName }}</span>
               </a>
               <ul class="dropdown-menu dropdown-menu-end">
                 <li><router-link class="dropdown-item" to="/profile">
@@ -28,52 +39,21 @@
 
     <div class="container-fluid">
       <div class="row">
-        <nav class="col-md-3 col-lg-2 d-md-block bg-light sidebar collapse">
+        <nav 
+          class="col-md-3 col-lg-2 d-md-block bg-light sidebar"
+          :class="{ 'd-none': !appStore.sidebarOpen }"
+        >
           <div class="sidebar-sticky pt-3">
-            <ul class="nav flex-column">
-              <li class="nav-item">
-                <router-link class="nav-link" :class="{ active: $route.path === '/' }" to="/">
-                  <i class="bi bi-speedometer2"></i> 仪表盘
-                </router-link>
-              </li>
-              <li class="nav-item">
-                <router-link class="nav-link" :class="{ active: $route.path.startsWith('/owners') }" to="/owners">
-                  <i class="bi bi-people"></i> 业主管理
-                </router-link>
-              </li>
-              <li class="nav-item">
-                <router-link class="nav-link" :class="{ active: $route.path.startsWith('/houses') }" to="/houses">
-                  <i class="bi bi-house-door"></i> 房屋管理
-                </router-link>
-              </li>
-              <li class="nav-item">
-                <router-link class="nav-link" :class="{ active: $route.path.startsWith('/parking') }" to="/parking-spaces">
-                  <i class="bi bi-car-front"></i> 车位管理
-                </router-link>
-              </li>
-              <li class="nav-item">
-                <router-link class="nav-link" :class="{ active: $route.path.startsWith('/bills') }" to="/bills">
-                  <i class="bi bi-receipt"></i> 费用管理
-                </router-link>
-              </li>
-              <li class="nav-item">
-                <router-link class="nav-link" :class="{ active: $route.path.startsWith('/work') }" to="/work-orders">
-                  <i class="bi bi-wrench-adjustable"></i> 工单管理
-                </router-link>
-              </li>
-              <li class="nav-item">
-                <router-link class="nav-link" :class="{ active: $route.path.startsWith('/notices') }" to="/notices">
-                  <i class="bi bi-megaphone"></i> 公告管理
-                </router-link>
-              </li>
-              <li class="nav-item">
-                <router-link class="nav-link" :class="{ active: $route.path.startsWith('/visitors') }" to="/visitors">
-                  <i class="bi bi-person-badge"></i> 访客管理
-                </router-link>
-              </li>
-              <li class="nav-item">
-                <router-link class="nav-link" :class="{ active: $route.path.startsWith('/users') }" to="/users">
-                  <i class="bi bi-person-gear"></i> 系统用户
+            <ul class="nav flex-column nav-sidebar">
+              <li class="nav-item" v-for="menu in filteredMenus" :key="menu.path">
+                <router-link 
+                  class="nav-link" 
+                  :class="{ active: isActive(menu.path) }" 
+                  :to="menu.path"
+                  @click="handleMenuClick"
+                >
+                  <i :class="menu.icon"></i>
+                  <span>{{ menu.label }}</span>
                 </router-link>
               </li>
             </ul>
@@ -81,7 +61,11 @@
         </nav>
 
         <main class="col-md-9 ms-sm-auto col-lg-10 px-md-4 main-content">
-          <router-view />
+          <router-view v-slot="{ Component }">
+            <transition name="fade" mode="out-in">
+              <component :is="Component" />
+            </transition>
+          </router-view>
         </main>
       </div>
     </div>
@@ -89,14 +73,97 @@
 </template>
 
 <script setup>
+import { computed, onMounted } from 'vue'
+import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { useRouter } from 'vue-router'
+import { useAppStore } from '@/stores/app'
+import { menuConfig, filterMenus } from '@/utils/constants'
+import api from '@/utils/api'
 
-const authStore = useAuthStore()
 const router = useRouter()
+const route = useRoute()
+const authStore = useAuthStore()
+const appStore = useAppStore()
 
-function handleLogout() {
+const filteredMenus = computed(() => {
+  return filterMenus(menuConfig, authStore.permissions, authStore.isAdmin)
+})
+
+function isActive(path) {
+  if (path === '/') {
+    return route.path === '/'
+  }
+  return route.path.startsWith(path)
+}
+
+function handleMenuClick() {
+  if (window.innerWidth < 768) {
+    appStore.sidebarOpen = false
+  }
+}
+
+async function fetchPermissions() {
+  try {
+    const response = await api.get('/auth/permissions')
+    if (response.data.data) {
+      authStore.permissions = response.data.data.permissions
+      localStorage.setItem('permissions', JSON.stringify(response.data.data.permissions))
+    }
+  } catch (error) {
+    console.error('获取权限失败:', error)
+  }
+}
+
+async function handleLogout() {
   authStore.logout()
   router.push('/login')
+  appStore.showSuccess('已退出登录')
 }
+
+onMounted(() => {
+  if (authStore.isAuthenticated && authStore.permissions.length === 0) {
+    fetchPermissions()
+  }
+})
 </script>
+
+<style scoped>
+.navbar-toggler {
+  border: none;
+  padding: 0.5rem;
+}
+
+.navbar-toggler:focus {
+  box-shadow: none;
+}
+
+.d-md-none {
+  display: none;
+}
+
+@media (max-width: 767.98px) {
+  .d-md-none {
+    display: block;
+  }
+  
+  .sidebar {
+    position: fixed;
+    top: 56px;
+    left: -100%;
+    width: 260px;
+    height: calc(100vh - 56px);
+    transition: left 0.3s ease;
+    z-index: 999;
+  }
+  
+  .sidebar:not(.d-none) {
+    left: 0;
+  }
+  
+  .main-content {
+    margin-left: 0 !important;
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}
+</style>
